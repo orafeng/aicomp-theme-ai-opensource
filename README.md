@@ -1,90 +1,67 @@
-# 智校园文档解析工具链
+# Kivo
 
-这是面向高校学习与校园事务资料的可复现解析工具链。它把文本或 OCR 输出转换为统一的 `ParseResult v1`，并把同一事项的两份通知转换为 `ChangeProposal v1`，供上层应用展示、追溯和在用户确认后应用。
+Kivo 是面向高校学生的本地 AI 工作台。它把模型对话、文件处理、科研绘图、时间线管理、论文写作和演示文稿制作放在同一个 Windows 桌面应用里；数据、会话和凭据默认保存在本机，网络请求只发送到用户自己配置的模型渠道。
 
-## 当前能力
+## 内置智能体
 
-- 读取 UTF-8 文本并保留字段证据：原文、位置、页码和置信度。
-- 通过统一的 `ParserAdapter` 接入人工 OCR 夹具或记录式 OCR JSON。
-- 解析课程考核权重；信息不完整或结构冲突时返回不可计算或待确认状态，不擅自补全。
-- 比较通知前后版本，生成截止时间、地点等字段的变更建议。
-- 对冲突日期设置确认门槛，不自动选择候选值。
-- 通过合同守卫校验 `ParseResult` 和 `ChangeProposal` 的结构与枚举。
-- 可选接入 EasyOCR 1.7.2：图片直接识别，PDF 逐页渲染后进入同一解析链路。
-- 用稳定的 `course_id`、`document_id`、`asset_id` 和 `task_id` 表达课程、资料与任务关系。
+| 智能体 | 主要工作 | 典型产出 |
+|---|---|---|
+| 自然润色 | 保留事实、数据和结论强度，按用户指定语气改写中文 | 正文或 DOCX/Markdown |
+| 科研绘图 | 区分真实图片生成与数据图表绘制；图表使用 Python + Matplotlib | PNG、PDF 或图片文件 |
+| 资料整理 | 读取目录和内容，提出整理方案，按明确授权执行文本文件操作 | 整理清单或工作区文件 |
+| 日程编排 | 从通知、课程和任务资料提取时间节点并保存可勾选时间线 | 时间线、ICS 日历文件 |
+| 灵感发散 | 通过逐步提问、假设和反例帮助用户推进想法 | 灵感卡片或文本 |
+| 贴心闲聊 | 先倾听和确认感受，必要时提供低压力建议 | 对话文本 |
+| 论文写作 | 依据可核验资料组织提纲、文献证据和论文段落 | 论文草稿、DOCX/TeX/Markdown |
+| 演示文稿 | 先确定 brief 和 storyboard，再导出可编辑原生 PPTX | PPTX 与 storyboard JSON |
 
-本仓库只负责解析、证据和变更建议，不写数据库、不创建任务、不修改提醒，也不自动接受变更。上层应用应在用户确认后再应用建议。
+## 设计边界
 
-## 快速开始
+- 每个智能体都有独立的提示词、skills 和工具白名单；未声明的工具不会注册给模型。
+- 工作区读写经过路径边界校验，拒绝 `..` 逃逸、越界绝对路径和目录链接逃逸。
+- 脚本工具只允许运行工作区内的 `.py`、`.js` 和 `.mjs` 文件，不执行任意 shell 命令。
+- 图片附件会交给当前渠道的视觉模型；视觉模型留空时按设置约定回退到主模型。
+- 图片生成使用配置的图片模型；数据图表才使用 Python，不用代码替代真实图片生成。
+- 导出器支持 DOCX、Markdown、TXT、HTML、CSV、JSON、TeX、XML；PPTX 通过专用导出器生成。当前 PPTX 导出器不会把图片嵌入成品。
 
-需要 Python 3.10 或更高版本。基础文本解析只使用 Python 标准库；EasyOCR 输入需要额外安装可选依赖。
+## 开发
 
-```powershell
-python -m unittest discover -s tests -v
-python cli.py self-check
-python validation/validate.py
+环境要求：Node.js 22.x，Windows 10 1809 或 Windows 11。
+
+```bash
+npm ci
+npm run dev        # Electron 开发模式
+npm test           # 完整回归测试
+npm run build      # 生产构建，产物在 out/
+npm run typecheck  # TypeScript 检查
+npm run dist:win   # Windows x64 NSIS 安装包
 ```
 
-Windows 用户也可以运行完整验证脚本：
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\validation\validate.ps1
-```
-
-复现一个文本解析和通知比较示例：
-
-```powershell
-python cli.py parse-text `
-  --request samples/requests/COURSE-001-SIMPLE.request.json `
-  --input samples/input/COURSE-001-SIMPLE.md `
-  --output samples/outputs/COURSE-001-SIMPLE.parse-result.json
-
-python cli.py compare `
-  --old samples/outputs/NOTICE-003-V1.parse-result.json `
-  --new samples/outputs/NOTICE-003-V2.parse-result.json `
-  --task-map samples/task-map-example.json `
-  --output samples/outputs/NOTICE-003.change-proposal.json
-```
-
-复现通知截止时间的非冲突变化：
-
-```powershell
-python validation/generate_stage7_samples.py
-python -m unittest tests.test_stage7_deliverables -v
-```
-
-复现同步语义夹具：
-
-```powershell
-python -m unittest tests.test_sync_fixtures -v
-python validation/validate_sync_fixtures.py
-```
+打包前会执行磁盘空间预检。NSIS 缓存位于 `.eb-cache/nsis/`，不随源码压缩包提供，可按 `scripts/package/README.md` 的说明重建。
 
 ## 目录
 
-```text
-src/          解析器、输入适配器、通知差异和合同守卫
-schemas/      ParseResult v1 与 ChangeProposal v1
-samples/      脱敏输入、请求、输出和 OCR 接入格式示例
-tests/        单元与集成回归测试
-validation/   可复现验收脚本
-docs/         接口、OCR 测试口径和第三方依赖说明
-```
+| 目录 | 用途 |
+|---|---|
+| `src/main` | Electron 主进程、IPC、会话、模型调用 |
+| `src/preload` | `window.unix` 预加载桥接和权限边界 |
+| `src/renderer` | React 界面与交互 |
+| `src/core` | 智能体、提示词、工具、导出和数据逻辑 |
+| `skills` | 随应用分发的技能提示词文件 |
+| `server` | 网页预览桥接 |
+| `tests` | 单元、集成和界面逻辑回归测试 |
 
-## 同步语义夹具
+## 品牌与内部兼容标识
 
-`samples/sync-baseline-v1.json` 和 `samples/sync-cases-v1.json` 提供稳定编号、原文证据、任务关系以及在线、离线、失败、冲突四类合成场景。它们用于约束未来同步实现的行为，不包含账号系统、服务器或网络客户端，也不扩展 `ParseResult v1` 和 `ChangeProposal v1` 的公共字段。样例中的 `account_id` 和 `device_id` 只是合成标识，用于关系测试，不提供认证或账号能力。
+用户可见品牌、窗口标题、安装包和快捷方式均为 **Kivo**。`window.unix`、`unix:` IPC 前缀和 `unix-desktop` npm 包名是历史内部标识，不能随意重命名，否则会破坏兼容性。更早版本的数据目录会迁移到 `%APPDATA%\\Kivo`。
 
-离线和失败场景必须保留本机副本，冲突场景必须保留两边候选值并等待用户选择。字段不变量见 [docs/sync-field-invariants.md](docs/sync-field-invariants.md)，场景矩阵见 [docs/sync-scenario-matrix.md](docs/sync-scenario-matrix.md)。
+## 数据位置
 
-## OCR 说明
-
-仓库中的课程、通知、OCR 图片、文字和 JSON 均为合成或脱敏测试数据，不对应任何真实学校、课程、教师或通知。当前没有捆绑或运行真实 OCR 引擎，也没有测量字符准确率、字段准确率或模型准确率。真实引擎接入时，应按照 [docs/ocr-evaluation.md](docs/ocr-evaluation.md) 保存版本、参数、原始输出和统计口径。
-
-NOTICE-004 样例演示截止时间变化和稳定任务映射：变化建议仍是“待确认”，只有用户确认后上层应用才应更新任务。`course-relationship-stage7.json` 演示周视图所需字段与稳定编号关系，关系夹具不扩展公共 Schema。
-
-Schema 中的 `example.invalid` 只是离线标识符，不需要联网加载。
+- 会话：`%APPDATA%\\Kivo\\sessions`
+- 设置：`%APPDATA%\\Kivo\\settings.json`
+- 加密凭据：`%APPDATA%\\Kivo\\credentials.json`
+- 技能文件：安装目录 `resources\\skills`
 
 ## 许可证
 
-本项目采用 MIT License，详见 [LICENSE](LICENSE)。
+项目代码采用 MIT 许可证；第三方依赖和许可证信息见 [NOTICE.md](NOTICE.md)。
